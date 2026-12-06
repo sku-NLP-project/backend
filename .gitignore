@@ -23,3 +23,10 @@ htmlcov/
 .DS_Store
 .vscode/
 .idea/
+
+# LLM 호출 로그·실험 결과 (프롬프트 전문·응답 원문 포함)
+logs/
+experiments/results/
+
+# 배포 서버 데이터 (SQLite, LLM 로그)
+data/

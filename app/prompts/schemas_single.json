@@ -1,0 +1,141 @@
+{
+  "single": {
+    "type": "object",
+    "properties": {
+      "project_title": {
+        "type": "string"
+      },
+      "message": {
+        "type": "string"
+      },
+      "drafts": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "category": {
+              "type": "string",
+              "enum": [
+                "SERVICE_OVERVIEW",
+                "PROBLEM_DEFINITION",
+                "TARGET_USER",
+                "USER_NEEDS",
+                "SOLUTION_STRATEGY",
+                "DIFFERENTIATION",
+                "CORE_FEATURES",
+                "MVP_SCOPE",
+                "FEASIBILITY",
+                "RISKS_AND_CONSIDERATIONS"
+              ]
+            },
+            "content": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "category",
+            "content"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "missing_categories": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "enum": [
+            "SERVICE_OVERVIEW",
+            "PROBLEM_DEFINITION",
+            "TARGET_USER",
+            "USER_NEEDS",
+            "SOLUTION_STRATEGY",
+            "DIFFERENTIATION",
+            "CORE_FEATURES",
+            "MVP_SCOPE",
+            "FEASIBILITY",
+            "RISKS_AND_CONSIDERATIONS"
+          ]
+        }
+      },
+      "issues": {
+        "type": "array",
+        "maxItems": 3,
+        "items": {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "enum": [
+                "CONTRADICTION",
+                "MISSING",
+                "UNCLEAR",
+                "MISALIGNED",
+                "RISK"
+              ]
+            },
+            "categories": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "SERVICE_OVERVIEW",
+                  "PROBLEM_DEFINITION",
+                  "TARGET_USER",
+                  "USER_NEEDS",
+                  "SOLUTION_STRATEGY",
+                  "DIFFERENTIATION",
+                  "CORE_FEATURES",
+                  "MVP_SCOPE",
+                  "FEASIBILITY",
+                  "RISKS_AND_CONSIDERATIONS"
+                ]
+              }
+            },
+            "description": {
+              "type": "string"
+            },
+            "question": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "categories",
+            "description",
+            "question"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "next_stage": {
+        "type": "string",
+        "enum": [
+          "SERVICE_OVERVIEW",
+          "PROBLEM_DEFINITION",
+          "TARGET_USER",
+          "USER_NEEDS",
+          "SOLUTION_STRATEGY",
+          "DIFFERENTIATION",
+          "CORE_FEATURES",
+          "MVP_SCOPE",
+          "FEASIBILITY",
+          "RISKS_AND_CONSIDERATIONS",
+          "DONE"
+        ]
+      },
+      "next_question": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "project_title",
+      "message",
+      "drafts",
+      "missing_categories",
+      "issues",
+      "next_stage",
+      "next_question"
+    ],
+    "additionalProperties": false
+  }
+}

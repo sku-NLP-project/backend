@@ -1,0 +1,4 @@
+# DOMAIN 예: 3-35-100-200.sslip.io (탄력적 IP 기반). Let's Encrypt 인증서 자동 발급
+{$DOMAIN} {
+	reverse_proxy api:8000
+}
