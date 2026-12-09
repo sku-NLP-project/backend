@@ -1,6 +1,7 @@
 # IDEON 프롬프트
 
 버전별 system 프롬프트와 Structured Outputs 스키마입니다. 백엔드는 이 파일을 읽어 LLM 호출에 적용합니다.
+서비스 모델은 `gpt-6-luna`이며, 회차별 수정 내용과 근거는 [CHANGELOG.md](CHANGELOG.md)에 정리했습니다.
 
 | 버전 | 파일 | 스키마 | 구조 |
 |---|---|---|---|
