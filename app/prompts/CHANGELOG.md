@@ -5,6 +5,7 @@ V4 역할별 프롬프트를 어떤 오류를 보고 어떻게 고쳤는지 기�
 - 튜닝은 `evaluation/scenarios/dev/` 3종으로만 합니다. eval 8종은 본실험 전까지 프롬프트 수정에 쓰지 않습니다.
 - 지표 출처는 `evaluation/results/model_selection/` 보고서이며, 채점은 모델명을 가린 블라인드 채점입니다.
 - V1~V3 단일 프롬프트는 비교 기준선이라 초안 이후 수정하지 않았습니다.
+- **12/9 2차 튜닝 결과로 V1~V4 프롬프트와 스키마를 고정했습니다.** eval 본실험이 끝날 때까지 수정하지 않습니다. ([고정](#프롬프트-고정-129))
 
 | 회차 | 날짜 | 커밋 | 대상 모델 | 수정 파일 |
 |---|---|---|---|---|
@@ -86,23 +87,41 @@ V1~V4 구조를 만든 회차입니다. 구조별 의도는 [README.md](README.m
 
 스키마(`schemas_v4.json`)와 입력 형식은 바꾸지 않았습니다.
 
-### 확인 결과
+### 확인 결과 (12/9 재실행, dev 3종 × 3회, gpt-6-luna)
 
-> dev 3종 × 3회를 gpt-6-luna로 재실행한 뒤 채워 넣습니다.
+같은 조건(`reasoning_effort="low"`, Structured Outputs, 블라인드 시드 42, 같은 루브릭)으로 9실행·33호출을 돌렸고, 스키마 통과율은 100%, 오류는 0건입니다. 상세는 `evaluation/results/model_selection/luna_prompt_tuning_report_1209.md`, 원자료는 `run_20261209_v4_luna_tuned/`에 있습니다.
 
-| 지표 | 수정 전 (12/6) | 수정 후 |
+| 지표 | 수정 전 (12/6) | 수정 후 (12/9) |
 |---|---:|---:|
-| 누락 탐지 Micro F1 | 86.5% | |
-| 모순·리스크 Micro F1 | 86.7% | |
-| 문맥 유지율 (전체 / Track B) | 90.0% / 93.3% | |
-| 질문 적절성 | 2.89 | |
-| 정보 왜곡률 | 0.0% | |
-| 기획 완성도 (Track B) | 7.50 | |
-| suggestions 상한 초과 | 1건 | |
-| 조기 DONE | 1건 | |
-| 호출당 평균 / p95 응답 시간 | 4.16초 / 5.85초 | |
+| 누락 탐지 Micro F1 | 86.5% | **96.3%** (P 100.0% / R 92.9%) |
+| 모순·리스크 Micro F1 | 86.7% | **87.5%** (P 82.4% / R 93.3%) |
+| 문맥 유지율 (전체 / Track B) | 90.0% / 93.3% | **100.0% / 100.0%** |
+| 질문 적절성 | 2.89 | **3.00** |
+| 정보 왜곡률 | 0.0% | 0.0% (0/51) |
+| 기획 완성도 (Track B) | 7.50 | 7.50 |
+| suggestions 상한 초과 | 1건 | **0건** |
+| 조기 DONE | 1건 | **0건** |
+| 호출당 평균 / p95 응답 시간 | 4.16초 / 5.85초 | 5.17초 / 7.72초 |
 
-재실행에서 중점적으로 볼 것:
-- dev_02: "완전 무료·광고 없음"이 3/3회 SERVICE_OVERVIEW에 남는지, 무료↔영양사 모순이 3/3회 잡히는지, PROBLEM_DEFINITION·USER_NEEDS·SOLUTION_STRATEGY가 missing으로 남는지
-- dev_03: 5개 제약 유지, T3 suggestions 2개 이하, T5까지 DONE이 나오지 않는지, 마지막 Critic이 FEASIBILITY 누락을 지적하는지
-- 규칙이 늘어나 입력 토큰과 응답 시간이 얼마나 늘었는지
+오류별 확인:
+
+| # | 결과 | 근거 |
+|---|---|---|
+| A | 해소 | dev_02 3/3회 "완전 무료·광고 없음"·"완전 익명·비회원 모드"가 SERVICE_OVERVIEW에 남음. dev_03 3/3회 5개 제약이 Writer까지 유지돼 CONTEXT_DROP 3건 → 0건 |
+| B | 일부 개선 | PROBLEM_DEFINITION·USER_NEEDS·DIFFERENTIATION·RISKS_AND_CONSIDERATIONS는 3/3회 missing으로 남음. **SOLUTION_STRATEGY는 3/3회 여전히 생성**(서비스 기능 설명 문장을 해결 전략으로 배치) |
+| C | 해소 | 3개 이상 항목이 나온 턴에서도 suggestions 2개만 내고 나머지는 다음 턴으로 넘김 |
+| D | 해소 | FEASIBILITY가 한 줄로 CONFIRMED된 r1·r2 T5에서도 DONE을 내지 않고 구현 방식·자원을 질문함 |
+| E | 해소 | dev_03 3/3회 Writer CORE_FEATURES에 기능 3개 유지, "거래 수수료 무료" 유실 0건 |
+| F | 해소 | dev_03 3/3회 T5 Critic이 FEASIBILITY·MVP_SCOPE 누락과 노쇼 대응 누락을 지적함 |
+
+- **무료↔영양사 비용 모순은 3회 중 2회만 잡혔습니다.** r3에서는 Critic이 같은 자리에 MISALIGNED(영양사 1:1 검수 ↔ MVP 범위)를 내서 비용 모순이 빠졌습니다(CONTRADICTION_FAIL 1건). 모순·리스크 Recall은 13/15 → 14/15로 올랐지만 Precision이 86.7% → 82.4%로 내려가 F1 개선 폭은 작습니다.
+- **규칙이 늘어난 만큼 비용이 들었습니다.** 총 입력 토큰이 12.7% 늘었고(Planner +23.2%, Interviewer +12.2%), 호출당 평균 응답 시간이 1.01초 늘었습니다. 33호출 비용은 $0.0180 → $0.0196(+8.9%)입니다.
+- 오류 태그는 9건(MISSING_FAIL 4, CONTEXT_DROP 3, CONTRADICTION_FAIL 2) → 4건(MISSING_FAIL 3, CONTRADICTION_FAIL 1)으로 줄었습니다.
+
+### 프롬프트 고정 (12/9)
+
+남은 두 문제(dev_02 SOLUTION_STRATEGY 과잉 생성, r3 비용 모순 누락)는 고치지 않고 **현재 내용으로 프롬프트를 고정**했습니다.
+
+- 이유: 둘 다 dev 시나리오 하나에서만 나온 문제라, 더 고치면 dev 3종에 과적합할 위험이 큽니다. 이번 회차에서 겨냥한 오류 A·C·D·E·F는 모두 해소됐습니다.
+- 고정 범위: `v1/`~`v4/` 프롬프트 전체, `schemas_single.json`, `v4/schemas_v4.json`. 평가 쪽 사본은 `evaluation/prompts/v4_luna_tuned/`이며 V4 역할 프롬프트 5개와 내용이 같습니다(줄바꿈만 다름).
+- 이후: eval 8종 본실험은 이 프롬프트로만 실행합니다. 본실험 결과를 보고 프롬프트를 고치면 그 결과는 본실험 수치로 쓰지 않고, 새 회차로 이 문서에 따로 기록합니다.
