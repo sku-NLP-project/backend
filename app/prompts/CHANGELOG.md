@@ -6,12 +6,14 @@ V4 역할별 프롬프트를 어떤 오류를 보고 어떻게 고쳤는지 기�
 - 지표 출처는 `evaluation/results/model_selection/` 보고서이며, 채점은 모델명을 가린 블라인드 채점입니다.
 - V1~V3 단일 프롬프트는 비교 기준선이라 초안 이후 수정하지 않았습니다.
 - **12/9 2차 튜닝 결과로 V1~V4 프롬프트와 스키마를 고정했습니다.** eval 본실험이 끝날 때까지 수정하지 않습니다. ([고정](#프롬프트-고정-129))
+- 12/9 eval 본실험이 끝난 뒤 3차 튜닝을 진행했습니다. 3차 튜닝은 eval 오류를 보고 고쳤으므로 **eval 8종으로 다시 잰 수치는 본실험 결과로 쓰지 않습니다.** ([3차 튜닝](#3-3차-튜닝--본실험-후-1211))
 
 | 회차 | 날짜 | 커밋 | 대상 모델 | 수정 파일 |
 |---|---|---|---|---|
 | 0. 초안 | 12/5 | `2ab55e8` | - | V1~V4 전체, 스키마 |
 | 1. 1차 튜닝 | 12/6 | `6cff99d` | gpt-6.1-terra, gpt-5.4-mini | planner, critic |
 | 2. 2차 튜닝 (Luna 확정 후) | 12/9 | 이 브랜치 | gpt-6-luna | planner, interviewer, critic, evaluator, writer |
+| 3. 3차 튜닝 (본실험 후) | 12/11 | `refactor/tune-prompts-rule` | gpt-6-luna | interviewer, critic, evaluator, writer, 스키마·서버 규칙 |
 
 ---
 
@@ -125,3 +127,38 @@ V1~V4 구조를 만든 회차입니다. 구조별 의도는 [README.md](README.m
 - 이유: 둘 다 dev 시나리오 하나에서만 나온 문제라, 더 고치면 dev 3종에 과적합할 위험이 큽니다. 이번 회차에서 겨냥한 오류 A·C·D·E·F는 모두 해소됐습니다.
 - 고정 범위: `v1/`~`v4/` 프롬프트 전체, `schemas_single.json`, `v4/schemas_v4.json`. 평가 쪽 사본은 `evaluation/prompts/v4_luna_tuned/`이며 V4 역할 프롬프트 5개와 내용이 같습니다(줄바꿈만 다름).
 - 이후: eval 8종 본실험은 이 프롬프트로만 실행합니다. 본실험 결과를 보고 프롬프트를 고치면 그 결과는 본실험 수치로 쓰지 않고, 새 회차로 이 문서에 따로 기록합니다.
+
+---
+
+## 3. 3차 튜닝 — 본실험 후 (12/11)
+
+본실험 기록(`evaluation/results/experiments/run_20261209_eval_luna`, 프롬프트 사본 `evaluation/prompts/eval_frozen_ca5400e`)은 그대로 두고, 본실험에서 드러난 V4 오류를 서비스용으로 고친 회차입니다. V1~V3 프롬프트는 이번에도 수정하지 않았습니다.
+
+### 관찰한 오류 (12/9 eval 본실험, gpt-6-luna)
+
+| # | 오류 | 사례 | 원인 |
+|---|---|---|---|
+| G | **Critic 과탐**: 정상 기획서·사소한 운영 비용에 이슈 생성 | `eval_a_05` FP 5건, `eval_b_03` T6 FP 7건(`item_017`: 무료 ↔ 리마인드 메일 발송) | 무이슈 허용 기준이 약하고, 이슈 채택 전 확인 단계가 없음 |
+| H | **issue categories 4개 이상** → 응답 전체 실패 | `item_057`, `item_011` | categories 상한이 출력 전 확인에 없고, 서버가 위반 시 응답 전체를 실패 처리 |
+| I | **Stale Draft**: 제외한 기능이 다른 섹션에 "검토 중"으로 남아 Writer까지 전달 | `item_001` (`eval_b_01` r2) | 한 턴에 3개 섹션 수정이 필요했으나 suggestions 상한 2개로 CORE_FEATURES 미갱신, 이후 턴에서도 정리 안 됨 |
+| J | **제약 이월 유실**: 마무리 턴의 플랫폼 제약이 최종 기획서에서 빠짐 | `item_016` (`eval_b_02` r1) | 상한을 넘은 후보를 다음 턴으로 넘겼으나 다음 턴이 없었음 |
+| K | **Evaluator 과감점**: PROBLEM_DEFINITION 근거·원인 | `eval_b_03` 6회 중 5회 0.5점 (같은 기획서의 수동 완성도는 9.5~10점) | 통계·수치가 없으면 근거가 없다고 판단 |
+
+### 수정한 내용
+
+| 파일 | 수정 | 대상 |
+|---|---|---|
+| critic.md | 정상 기획서는 `issues=[]`가 정상 결과임을 명시. 이슈 채택 전 3문항 확인(핵심이 실제로 깨지는가 / 대응이 이미 적혀 있지 않은가 / 양쪽 인용 가능한가). 작은 운영 비용·일반론적 범위 지적 금지. 출력 전 categories 1~3개 확인 | G, H |
+| interviewer.md | 변경·제외 시 모든 섹션에서 바뀌기 전 내용이 남은 항목을 후보로 수집, 매 턴 잔존 여부 점검. 제약·제외 사항은 이월하지 않고 이번 턴 suggestions에 합쳐 반영. 마무리 요청 턴에는 남은 제약 모두 반영. "알아서 채워 달라"에는 선택지 질문으로 유도 | I, J |
+| writer.md | 한 섹션의 "제외"가 다른 섹션의 "포함·검토 중"과 부딪히면 제외를 따름 | I |
+| evaluator.md | PROBLEM_DEFINITION 근거·원인은 수치가 없어도 구체적 원인·경험이면 갖춘 것으로 판정 | K |
+| `app/llm/schemas.py`, `schemas_v4.json` | `MAX_SUGGESTIONS` 2 → 3 (interviewer.md 상한 문구도 3개로 변경) | I |
+| `app/llm/schemas.py`, `schemas_v4.json` | issue `categories`는 서버가 중복 제거 후 앞 3개만 남김(응답 실패 대신 정규화). JSON 스키마에 `minItems 1`·`maxItems 3` 명시 | H |
+
+- API에 전달되는 스키마는 pydantic 모델(`OUTPUT_MODELS`)이며 `maxItems`는 넣지 않았습니다. 상한은 기존처럼 서버 `validate_rules`와 정규화로 처리합니다.
+- `Issue` 정규화는 V1~V3(`SingleOutput`)에도 같이 적용됩니다. 본실험 수치에는 영향이 없습니다.
+
+### 확인 결과
+
+- 단위 테스트 45개 통과 (categories 정규화 테스트 추가, suggestions 상한 테스트를 `MAX_SUGGESTIONS + 1`개 기준으로 변경).
+- LLM 재실행 검증은 아직 하지 않았습니다. dev 3종(또는 새 시나리오) × 3회로 Critic Precision/Recall, 문맥 유지율, 완성도를 확인해야 합니다.

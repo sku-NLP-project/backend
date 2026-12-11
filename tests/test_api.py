@@ -2,6 +2,7 @@ import threading
 
 from app.core.constants import CATEGORIES, Role
 from app.llm.providers import RetryableLLMError
+from app.llm.schemas import MAX_SUGGESTIONS
 
 API = "/api/v1"
 LONG = "충분히 구체적으로 작성된 확정 내용입니다. 최소 포함 요소를 모두 담았습니다."
@@ -270,10 +271,13 @@ def test_last_confirm_critic_failure_still_evaluates(client, auth, fake, setting
 def test_message_failure_preserves_state_and_retry(client, auth, fake):
     pid = analyzed(client, auth)["project"]["id"]
     before = client.get(f"{API}/projects/{pid}", headers=auth).json()
-    three = [{"category": c.value, "content": "c", "reason": "r"} for c in CATEGORIES[:3]]
+    too_many = [
+        {"category": c.value, "content": "c", "reason": "r"}
+        for c in CATEGORIES[: MAX_SUGGESTIONS + 1]
+    ]
     fake.push(
         Role.INTERVIEWER,
-        {"message": "m", "suggestions": three, "next_stage": "USER_NEEDS", "next_question": "q"},
+        {"message": "m", "suggestions": too_many, "next_stage": "USER_NEEDS", "next_question": "q"},
     )
     res = client.post(f"{API}/projects/{pid}/messages", json={"content": "답변"}, headers=auth)
     assert res.status_code == 502 and res.json()["error"]["code"] == "LLM_INVALID_RESPONSE"
