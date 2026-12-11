@@ -35,7 +35,7 @@ Turn 1 IDEON 질문: ...
 
 - category는 기획 항목 enum 10개만 사용 (`RISKS_AND_CONSIDERATIONS` 포함)
 - ID, 항목 상태, 진행률, 완료 여부는 LLM이 출력하지 않음 (서버 관리)
-- Interviewer suggestions 최대 2개, issues 최대 3개 (서버에서도 검증). V1~V3 drafts는 개수 제한 없음
+- Interviewer suggestions 최대 3개, issues 최대 3개 (서버에서도 검증). issue별 categories는 서버가 중복 제거 후 앞 3개만 남김. V1~V3 drafts는 개수 제한 없음
 - `DONE`은 Interviewer와 V3의 next_stage에서만 사용하며, 실제 완료 여부는 서버가 판단
 - 예시는 개발·평가 시나리오와 겹치지 않는 주제(반려견 산책 동행 매칭)로 작성
 
