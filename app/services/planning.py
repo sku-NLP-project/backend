@@ -8,6 +8,7 @@
 - LLM 응답 검증 실패 시 응답 전체 미반영, 기존 상태 유지
 """
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import timedelta
 
@@ -221,25 +222,40 @@ def release(ctx: Ctx, project: Project) -> None:
 # ---------- LLM 호출 ----------
 
 
-def run_llm(ctx: Ctx, project: Project, role: Role, user_input: str, **kw) -> LLMResult:
+def _llm_kwargs(ctx: Ctx, project: Project) -> dict:
     turn = ctx.db.scalar(
         select(func.count(Message.id)).where(
             Message.project_id == project.id, Message.role == "user", Message.status != "FAILED"
         )
     )
+    return {
+        "state_before": plan_state(project),
+        "log_extra": {"project_id": project.id, "turn": turn or 1},
+        "settings": ctx.settings,
+        "defer_log": True,
+    }
+
+
+def run_llm(ctx: Ctx, project: Project, role: Role, user_input: str, **kw) -> LLMResult:
     # V1~V3 프로젝트의 Critic·Evaluator·Writer는 V4 역할 프롬프트 공통 사용 (prompts.prompt_path)
-    result = call_llm(
-        role,
-        project.prompt_version,
-        user_input,
-        state_before=plan_state(project),
-        log_extra={"project_id": project.id, "turn": turn or 1},
-        settings=ctx.settings,
-        defer_log=True,
-        **kw,
-    )
+    result = call_llm(role, project.prompt_version, user_input, **_llm_kwargs(ctx, project), **kw)
     ctx.calls.append(result)
     return result
+
+
+def run_llm_parallel(
+    ctx: Ctx, project: Project, jobs: list[tuple[Role, str, dict]]
+) -> list[LLMResult]:
+    """서로 의존하지 않는 역할 호출을 동시에 실행. DB 조회는 호출 전에 현재 스레드에서만 수행."""
+    base = _llm_kwargs(ctx, project)
+    with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
+        futures = [
+            pool.submit(call_llm, role, project.prompt_version, user_input, **base, **kw)
+            for role, user_input, kw in jobs
+        ]
+        results = [f.result() for f in futures]
+    ctx.calls.extend(results)
+    return results
 
 
 def log_result(ctx: Ctx, project: Project, result: LLMResult) -> None:
@@ -582,19 +598,41 @@ def update_item(
 
 
 def after_change(ctx: Ctx, project: Project, run_critic: bool) -> None:
-    if run_critic and project.prompt_version == "v4":
-        if any(i.status == ItemStatus.CONFIRMED for i in project.items):
+    critic = (
+        run_critic
+        and project.prompt_version == "v4"
+        and any(i.status == ItemStatus.CONFIRMED for i in project.items)
+    )
+    if critic and all_confirmed(project) and _evaluation_stale(ctx, project):
+        # 마지막 확정: Critic·Evaluator는 같은 상태를 입력으로 쓰고 서로의 결과에 의존하지 않음
+        # (Critic은 항목을 바꾸지 않음). LLM 호출만 병렬로 하고 반영은 Critic → Evaluator 순서
+        critic_result, evaluator_result = run_llm_parallel(
+            ctx, project, [_critic_job(ctx, project), _evaluator_job(project)]
+        )
+        run_critic_review(ctx, project, critic_result)
+        refresh_completion(ctx, project, evaluator_result=evaluator_result)
+    else:
+        if critic:
             run_critic_review(ctx, project)
-    refresh_completion(ctx, project)
+        refresh_completion(ctx, project)
     ctx.db.commit()
 
 
-def run_critic_review(ctx: Ctx, project: Project) -> None:
+def _critic_job(ctx: Ctx, project: Project) -> tuple[Role, str, dict]:
     state = plan_state(project)
     history = inputs.format_history(history_turns(ctx.db, project))
-    result = run_llm(
-        ctx, project, Role.CRITIC, inputs.critic_input(state, history), context={"state": state}
-    )
+    return Role.CRITIC, inputs.critic_input(state, history), {"context": {"state": state}}
+
+
+def _evaluator_job(project: Project) -> tuple[Role, str, dict]:
+    state = plan_state(project)
+    return Role.EVALUATOR, inputs.evaluator_input(state), {"context": {"state": state}}
+
+
+def run_critic_review(ctx: Ctx, project: Project, result: LLMResult | None = None) -> None:
+    if result is None:
+        role, user_input, kw = _critic_job(ctx, project)
+        result = run_llm(ctx, project, role, user_input, **kw)
     log_result(ctx, project, result)
     if not result.ok:
         # 검토 실패는 확정 결과를 되돌리지 않고 경고로만 전달
@@ -605,7 +643,12 @@ def run_critic_review(ctx: Ctx, project: Project) -> None:
     _add_issues(ctx, project, msg, out.issues)
 
 
-def refresh_completion(ctx: Ctx, project: Project, force: bool = False) -> Evaluation | None:
+def refresh_completion(
+    ctx: Ctx,
+    project: Project,
+    force: bool = False,
+    evaluator_result: LLMResult | None = None,
+) -> Evaluation | None:
     """완료 여부 재계산. CONFIRMED 개수만으로 완료 처리하지 않음."""
     was_completed = project.completed
     if not all_confirmed(project):
@@ -614,9 +657,10 @@ def refresh_completion(ctx: Ctx, project: Project, force: bool = False) -> Evalu
         update_stage(project)
         return None
 
-    evaluation = latest_evaluation(ctx.db, project)
-    if evaluation is None or evaluation.plan_version != project.plan_version or force:
-        evaluation = _run_evaluator(ctx, project)
+    if force or _evaluation_stale(ctx, project):
+        evaluation = _run_evaluator(ctx, project, evaluator_result)
+    else:
+        evaluation = latest_evaluation(ctx.db, project)
     if evaluation is None:
         project.completed = False
         project.completed_at = None
@@ -634,11 +678,18 @@ def refresh_completion(ctx: Ctx, project: Project, force: bool = False) -> Evalu
     return evaluation
 
 
-def _run_evaluator(ctx: Ctx, project: Project) -> Evaluation | None:
-    state = plan_state(project)
-    result = run_llm(
-        ctx, project, Role.EVALUATOR, inputs.evaluator_input(state), context={"state": state}
-    )
+def _evaluation_stale(ctx: Ctx, project: Project) -> bool:
+    """현재 plan_version 기준 평가 결과가 없으면 Evaluator 호출 필요."""
+    evaluation = latest_evaluation(ctx.db, project)
+    return evaluation is None or evaluation.plan_version != project.plan_version
+
+
+def _run_evaluator(
+    ctx: Ctx, project: Project, result: LLMResult | None = None
+) -> Evaluation | None:
+    if result is None:
+        role, user_input, kw = _evaluator_job(project)
+        result = run_llm(ctx, project, role, user_input, **kw)
     if not result.ok:
         log_result(ctx, project, result)
         ctx.warnings.append(_warning("EVALUATION_FAILED", result.error_type))

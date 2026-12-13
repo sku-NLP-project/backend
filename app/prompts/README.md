@@ -1,6 +1,8 @@
 # IDEON 프롬프트
 
 버전별 system 프롬프트와 Structured Outputs 스키마입니다. 백엔드는 이 파일을 읽어 LLM 호출에 적용합니다.
+서비스 모델은 `gpt-6-luna`이며, 회차별 수정 내용과 근거는 [CHANGELOG.md](CHANGELOG.md)에 정리했습니다.
+12/9 2차 튜닝 이후 모든 프롬프트와 스키마는 **고정** 상태이며, eval 본실험이 끝날 때까지 수정하지 않습니다.
 
 | 버전 | 파일 | 스키마 | 구조 |
 |---|---|---|---|
@@ -33,7 +35,7 @@ Turn 1 IDEON 질문: ...
 
 - category는 기획 항목 enum 10개만 사용 (`RISKS_AND_CONSIDERATIONS` 포함)
 - ID, 항목 상태, 진행률, 완료 여부는 LLM이 출력하지 않음 (서버 관리)
-- Interviewer suggestions 최대 2개, issues 최대 3개 (서버에서도 검증). V1~V3 drafts는 개수 제한 없음
+- Interviewer suggestions 최대 3개, issues 최대 3개 (서버에서도 검증). issue별 categories는 서버가 중복 제거 후 앞 3개만 남김. V1~V3 drafts는 개수 제한 없음
 - `DONE`은 Interviewer와 V3의 next_stage에서만 사용하며, 실제 완료 여부는 서버가 판단
 - 예시는 개발·평가 시나리오와 겹치지 않는 주제(반려견 산책 동행 매칭)로 작성
 

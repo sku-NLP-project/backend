@@ -8,7 +8,7 @@ app/prompts/v4/schemas_v4.json, app/prompts/schemas_single.json과 1:1 대응.
 from enum import StrEnum
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, field_validator
 
 from app.core.constants import CATEGORIES, Category, Role
 
@@ -50,11 +50,24 @@ class Suggestion(_Strict):
     reason: str
 
 
+MAX_ISSUE_CATEGORIES = 3
+
+
 class Issue(_Strict):
     type: IssueType
     categories: list[Category]
     description: str
     question: str
+
+    @field_validator("categories")
+    @classmethod
+    def _normalize_categories(cls, v: list[Category]) -> list[Category]:
+        """중복을 없애고 앞에서부터 최대 3개만 남긴다.
+
+        관련 항목을 4개 이상 적어도 이슈 자체는 유효하므로 응답 전체를 실패 처리하지 않는다.
+        모델은 충돌의 직접 당사자를 앞에 쓰도록 지시받는다(critic.md).
+        """
+        return list(dict.fromkeys(v))[:MAX_ISSUE_CATEGORIES]
 
 
 class ChecklistItem(_Strict):
@@ -120,7 +133,7 @@ OUTPUT_MODELS: dict[Role, type[BaseModel]] = {
     Role.SINGLE: SingleOutput,
 }
 
-MAX_SUGGESTIONS = 2
+MAX_SUGGESTIONS = 3
 MAX_ISSUES = 3
 
 
@@ -151,7 +164,7 @@ def validate_rules(
     if isinstance(output, CriticOutput | SingleOutput):
         if len(output.issues) > MAX_ISSUES:
             errors.append(f"issues {len(output.issues)}개 (최대 {MAX_ISSUES})")
-        if any(not 1 <= len(i.categories) <= 3 for i in output.issues):
+        if any(not 1 <= len(i.categories) <= MAX_ISSUE_CATEGORIES for i in output.issues):
             errors.append("issues categories 개수 (1~3)")
     if isinstance(output, EvaluatorOutput):
         cats = [c.category for c in output.checklist]

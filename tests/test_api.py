@@ -1,5 +1,8 @@
+import threading
+
 from app.core.constants import CATEGORIES, Role
 from app.llm.providers import RetryableLLMError
+from app.llm.schemas import MAX_SUGGESTIONS
 
 API = "/api/v1"
 LONG = "충분히 구체적으로 작성된 확정 내용입니다. 최소 포함 요소를 모두 담았습니다."
@@ -222,13 +225,59 @@ def test_evaluator_failure_keeps_incomplete(client, auth, fake, settings):
     assert res.json()["project"]["completed"]
 
 
+def confirm(client, auth, pid, category, content=LONG):
+    res = client.patch(
+        f"{API}/projects/{pid}/items/{category.value}",
+        json={"content": content, "confirm": True},
+        headers=auth,
+    )
+    assert res.status_code == 200, res.text
+    return res.json()
+
+
+def test_last_confirm_runs_critic_and_evaluator_in_parallel(client, auth, fake, monkeypatch):
+    pid = analyzed(client, auth)["project"]["id"]
+    for c in CATEGORIES[:-1]:
+        confirm(client, auth, pid, c)
+
+    # 두 호출이 동시에 진행 중일 때만 barrier 통과 (순차 실행이면 timeout으로 실패)
+    barrier = threading.Barrier(2, timeout=5)
+    generate = fake.generate
+
+    def concurrent_generate(role, *args, **kwargs):
+        if role in (Role.CRITIC, Role.EVALUATOR):
+            barrier.wait()
+        return generate(role, *args, **kwargs)
+
+    monkeypatch.setattr(fake, "generate", concurrent_generate)
+    body = confirm(client, auth, pid, CATEGORIES[-1])
+    assert body["warnings"] == []
+    assert [m["agent"] for m in body["messages"]][-2:] == ["Critic", "Evaluator"]
+    assert body["project"]["completed"] and body["justCompleted"]
+
+
+def test_last_confirm_critic_failure_still_evaluates(client, auth, fake, settings):
+    pid = analyzed(client, auth)["project"]["id"]
+    for c in CATEGORIES[:-1]:
+        confirm(client, auth, pid, c)
+    for _ in range(settings.llm_max_retries + 1):
+        fake.push(Role.CRITIC, RetryableLLMError("LLM_UNAVAILABLE", "x"))
+    body = confirm(client, auth, pid, CATEGORIES[-1])
+    assert [w["code"] for w in body["warnings"]] == ["REVIEW_FAILED"]
+    assert [m["agent"] for m in body["messages"]][-1] == "Evaluator"
+    assert body["project"]["completed"]
+
+
 def test_message_failure_preserves_state_and_retry(client, auth, fake):
     pid = analyzed(client, auth)["project"]["id"]
     before = client.get(f"{API}/projects/{pid}", headers=auth).json()
-    three = [{"category": c.value, "content": "c", "reason": "r"} for c in CATEGORIES[:3]]
+    too_many = [
+        {"category": c.value, "content": "c", "reason": "r"}
+        for c in CATEGORIES[: MAX_SUGGESTIONS + 1]
+    ]
     fake.push(
         Role.INTERVIEWER,
-        {"message": "m", "suggestions": three, "next_stage": "USER_NEEDS", "next_question": "q"},
+        {"message": "m", "suggestions": too_many, "next_stage": "USER_NEEDS", "next_question": "q"},
     )
     res = client.post(f"{API}/projects/{pid}/messages", json={"content": "답변"}, headers=auth)
     assert res.status_code == 502 and res.json()["error"]["code"] == "LLM_INVALID_RESPONSE"

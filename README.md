@@ -80,7 +80,8 @@ python -m experiments.run --version v1 --scenarios-dir ../evaluation/scenarios \
 
 - AWS EC2 + Docker Compose (FastAPI + Caddy 자동 HTTPS), SQLite는 서버 `data/`에 보관
 - CI: PR·push(`main`, `develop`)마다 ruff·pytest / CD: `main` push 시 EC2 자동 배포 (`.github/workflows/`)
-- 서버 `.env`에 `DOMAIN` 추가 (예: `3-35-100-200.sslip.io`)
+- 서버 `.env`에 `DOMAIN` 추가 (DuckDNS 서브도메인, 예: `ideon-api.duckdns.org`)
+- API Base URL: `https://ideon-api.duckdns.org/api/v1` / Swagger: `https://ideon-api.duckdns.org/docs`
 
 ```bash
 # 로컬에서 배포 구성 확인 (.env에 DOMAIN=localhost)

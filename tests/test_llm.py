@@ -14,7 +14,7 @@ from app.llm.providers import (
     OpenAIProvider,
     RetryableLLMError,
 )
-from app.llm.schemas import OUTPUT_MODELS
+from app.llm.schemas import MAX_SUGGESTIONS, OUTPUT_MODELS, CriticOutput, validate_rules
 
 INTERVIEWER_OK = {
     "message": "정리했어요.",
@@ -146,8 +146,11 @@ def test_invalid_json_and_schema(fake):
 
 
 def test_rule_violations(fake):
-    three = [{"category": c.value, "content": "c", "reason": "r"} for c in CATEGORIES[:3]]
-    fake.push(Role.INTERVIEWER, {**INTERVIEWER_OK, "suggestions": three})
+    too_many = [
+        {"category": c.value, "content": "c", "reason": "r"}
+        for c in CATEGORIES[: MAX_SUGGESTIONS + 1]
+    ]
+    fake.push(Role.INTERVIEWER, {**INTERVIEWER_OK, "suggestions": too_many})
     result = call_llm(Role.INTERVIEWER, "v4", "x")
     assert result.schema_valid and not result.ok and result.rule_errors
 
@@ -222,3 +225,32 @@ def test_cost_estimate_from_env(fake, monkeypatch, settings):
     )
     result = llm_client.call_llm(Role.INTERVIEWER, "v4", "x", settings=priced)
     assert result.estimated_cost_usd == round((1000 * 1.0 + 200 * 5.0) / 1_000_000, 6)
+
+
+def test_issue_categories_normalized_to_three():
+    """관련 항목을 4개 이상 적어도 응답 전체를 실패시키지 않고 앞 3개만 남긴다."""
+    raw = {
+        "message": "m",
+        "issues": [
+            {
+                "type": "CONTRADICTION",
+                "categories": [
+                    "SERVICE_OVERVIEW",
+                    "SOLUTION_STRATEGY",
+                    "SERVICE_OVERVIEW",
+                    "CORE_FEATURES",
+                    "MVP_SCOPE",
+                    "FEASIBILITY",
+                ],
+                "description": "d",
+                "question": "q",
+            }
+        ],
+    }
+    output = CriticOutput.model_validate_json(json.dumps(raw))
+    assert [c.value for c in output.issues[0].categories] == [
+        "SERVICE_OVERVIEW",
+        "SOLUTION_STRATEGY",
+        "CORE_FEATURES",
+    ]
+    assert validate_rules(Role.CRITIC, output) == []
